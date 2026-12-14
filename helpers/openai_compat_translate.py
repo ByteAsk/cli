@@ -998,7 +998,7 @@ class Transducer:
         self._hold_tag = ""
         self._started_visible = False
         self.recovered = []           # [(name, args_json)] leaked calls recovered
-        self._recovered_any = False
+        self._emitted_call = False
 
     def _created(self):
         self.created = True
@@ -1173,6 +1173,7 @@ class Transducer:
         # expects the raw text as `input`) or a function_call carrying its namespace.
         item = _call_item(self.name_map, wire, args, call_id, self.custom_tools)
         self.output_items.append(item)
+        self._emitted_call = True
         return _frame("response.output_item.done", {"item": item})
 
     def _flush_calls(self):
@@ -1193,7 +1194,6 @@ class Transducer:
             self.recovered = []        # the structured channel wins; drop text dupes
         for i, (name, args) in enumerate(self.recovered):
             frames.append(self._emit_call_item(name, args, f"call_leak_{i}"))
-            self._recovered_any = True
             self.produced = True
         self.recovered = []
         return frames
@@ -1201,8 +1201,8 @@ class Transducer:
     def _completed(self):
         self._flush_reasoning()   # reasoning item into output_items (on every path, not streamed)
         self.done = True
-        had_tool = (self.finish_reason in ("tool_calls", "function_call")
-                    or self._recovered_any)
+        # Some servers send "stop" or omit the finish reason even after a tool call.
+        had_tool = self._emitted_call or self.finish_reason in ("tool_calls", "function_call")
         end_turn = not had_tool
         if self.finish_reason == "length":  # cut off by the output limit: its note went out first (_limit_note)
             end_turn = not cutoff_note(self.prior_cutoffs)[1]
