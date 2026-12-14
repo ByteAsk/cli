@@ -352,7 +352,10 @@ def cmd_merge_catalog(config, catalog):
             if not isinstance(ep, dict) or not str(ep.get("base_url") or "").strip():
                 continue
             extra.append(_slim_entry(template, ep, alias, 90 + i))
-        out = dict(cat, models=base_models + extra)
+        out_models = base_models + extra
+        if out_models == models:
+            return 0
+        out = dict(cat, models=out_models)
 
     # Validate before replacing: must round-trip as JSON AND keep every base slug.
     try:
@@ -463,6 +466,8 @@ def cmd_merge_access(access, catalog, cfg=None):
             row["locked_reason"] = "Available on ByteAsk Pro"
         out_models.append(row)
 
+    if out_models == models:
+        return 0
     out = dict(cat, models=out_models)
     try:
         json.loads(json.dumps(out))
