@@ -688,6 +688,19 @@ class TestThinkBlocks(_RecoveryBase):
 
 
 class TestStreamedCallRobustness(_RecoveryBase):
+    def test_emitted_tool_call_continues_without_tool_finish_reason(self):
+        for obj, field in (("chat.completion.chunk", "delta"), ("chat.completion", "message")):
+            for reason in ("stop", None):
+                with self.subTest(obj=obj, reason=reason):
+                    call = {"index": 0, "id": "c1", "function": {"name": "shell", "arguments": "{}"}}
+                    choice = {"index": 0, field: {"tool_calls": [call]}}
+                    if reason:
+                        choice["finish_reason"] = reason
+                    evs = self.run_chunks([{"object": obj, "choices": [choice]}], known={"shell"})
+                    self.assertEqual(len(self.calls(evs)), 1)
+                    self.assertEqual(evs[-1][0], "response.completed")
+                    self.assertIs(evs[-1][1]["response"]["end_turn"], False)
+
     def test_missing_index_args_continuation(self):
         # Some servers omit `index`: name-bearing delta starts the call, bare-args
         # deltas continue it. Must assemble ONE call, not two.
