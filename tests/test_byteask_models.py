@@ -433,3 +433,39 @@ class TestSelfHostedNoEffortSubmenu(Base):
         self.assertEqual(self.merge(), 0)
         e = next(m for m in self.catalog()["models"] if m["slug"] == "self/dgx")
         self.assertEqual(e["picker_group"], "Self-hosted")
+
+
+class TestMergeNoopSkip(Base):
+    """Unchanged merges skip re-serializing and atomically replacing the catalog."""
+
+    def test_merge_access_skips_rewrite_when_unchanged(self):
+        acc = os.path.join(self.tmp, ".model-access.json")
+        with open(acc, "w") as f:
+            json.dump({"locked": ["claude-opus-4-8"], "inactive": ["gemini-3.5-flash"]}, f)
+        self.assertEqual(M.cmd_merge_access(acc, self.cat), 0)
+        st = os.stat(self.cat)
+        self.assertEqual(M.cmd_merge_access(acc, self.cat), 0)
+        st2 = os.stat(self.cat)
+        self.assertEqual((st2.st_ino, st2.st_mtime_ns), (st.st_ino, st.st_mtime_ns))
+
+        # Changing the overlay still rewrites and clears prior marks.
+        with open(acc, "w") as f:
+            json.dump({"locked": [], "inactive": []}, f)
+        self.assertEqual(M.cmd_merge_access(acc, self.cat), 0)
+        rows = {m["slug"]: m for m in self.catalog()["models"]}
+        self.assertNotIn("locked_reason", rows["claude-opus-4-8"])
+        self.assertNotIn("byteask_hidden_by_access", rows["gemini-3.5-flash"])
+
+    def test_merge_catalog_skips_rewrite_when_unchanged(self):
+        self.add("dgx", {"base_url": "http://x", "model_id": "m"})
+        self.assertEqual(self.merge(), 0)
+        st = os.stat(self.cat)
+        self.assertEqual(self.merge(), 0)
+        st2 = os.stat(self.cat)
+        self.assertEqual((st2.st_ino, st2.st_mtime_ns), (st.st_ino, st.st_mtime_ns))
+
+        # Updating the endpoint still rewrites the catalog.
+        self.add("dgx", {"base_url": "http://x", "model_id": "m2", "display_name": "Updated"})
+        self.assertEqual(self.merge(), 0)
+        e = next(m for m in self.catalog()["models"] if m["slug"] == "self/dgx")
+        self.assertEqual(e["display_name"], "Updated")
