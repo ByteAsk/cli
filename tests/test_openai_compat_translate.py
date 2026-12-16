@@ -687,6 +687,62 @@ class TestThinkBlocks(_RecoveryBase):
         self.assertEqual(evs[-1][0], "response.completed")
 
 
+class TestMarkerChunkBoundary(_RecoveryBase):
+    """A tag name that only becomes a marker once its closing boundary arrives:
+    `<think` + `ing...` is prose, not a `<think>` block."""
+
+    def run_parts(self, parts, known=None):
+        chunks = [{"choices": [{"index": 0, "delta": {"content": p},
+                                "finish_reason": None}]} for p in parts]
+        chunks.append({"choices": [{"index": 0, "delta": {},
+                                    "finish_reason": "stop"}]})
+        return self.run_chunks(chunks, known=known)
+
+    def test_think_prefix_split_is_visible_text(self):
+        evs = self.run_parts(["<think", "ing out loud"])
+        self.assertEqual(self.text(evs), "<thinking out loud")
+
+    def test_think_prefix_split_after_prose(self):
+        evs = self.run_parts(["Hello <think", "ing about it", " now"])
+        self.assertEqual(self.text(evs), "Hello <thinking about it now")
+
+    def test_tool_prefix_split_is_visible_text(self):
+        evs = self.run_parts(["Use <tool", "s wisely"])
+        self.assertEqual(self.text(evs), "Use <tools wisely")
+        self.assertEqual(self.calls(evs), [])
+
+    def test_function_prefix_split_is_visible_text(self):
+        evs = self.run_parts(["see <function", "s>", " for more"])
+        self.assertEqual(self.text(evs), "see <functions> for more")
+        self.assertEqual(self.calls(evs), [])
+
+    def test_tool_call_prefix_split_is_visible_text(self):
+        evs = self.run_parts(["<tool_call", "s> are listed"])
+        self.assertEqual(self.text(evs), "<tool_calls> are listed")
+        self.assertEqual(self.calls(evs), [])
+
+    def test_split_think_block_still_stripped(self):
+        evs = self.run_parts(["<think", ">plan it</think", ">Hello"])
+        self.assertEqual(self.text(evs), "Hello")
+
+    def test_split_tool_call_still_recovered(self):
+        evs = self.run_parts(
+            ["<tool", "_call>", '{"name": "get_time", "arguments": {}}',
+             "</tool", "_call>"], known={"get_time"})
+        self.assertEqual(self.text(evs), "")
+        self.assertEqual([c["name"] for c in self.calls(evs)], ["get_time"])
+
+    def test_trailing_partial_tag_flushed_at_end_of_stream(self):
+        evs = self.run_parts(["Answer: <think"])
+        self.assertEqual(self.text(evs), "Answer: <think")
+        self.assertEqual(evs[-1][0], "response.completed")
+
+    def test_trailing_partial_tool_call_flushed_at_end_of_stream(self):
+        evs = self.run_parts(["Answer: <tool_call"])
+        self.assertEqual(self.text(evs), "Answer: <tool_call")
+        self.assertEqual(self.calls(evs), [])
+
+
 class TestStreamedCallRobustness(_RecoveryBase):
     def test_missing_index_args_continuation(self):
         # Some servers omit `index`: name-bearing delta starts the call, bare-args
