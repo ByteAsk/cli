@@ -1077,6 +1077,13 @@ class Transducer:
             m = _MARKER_RE.search(buf)
             while m and m.group(0).startswith("</"):
                 m = _MARKER_RE.search(buf, m.end())   # a closing tag is plain text
+            if m and m.group(1) and m.end() == len(buf):
+                # The tag name runs to the end of the buffer, so the next chunk
+                # may extend it (`<think` + `ing`, `<tool` + `s`): wait for the
+                # character after the name before treating it as a marker.
+                frames += self._emit_visible(buf[:m.start()])
+                self._carry = buf[m.start():]
+                return frames
             if m:
                 frames += self._emit_visible(buf[:m.start()])
                 tag = (m.group(1) or "").lower()
