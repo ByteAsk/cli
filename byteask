@@ -2825,6 +2825,7 @@ do_login() {
   # on a non-interactive run (e.g. `byteask login --email x@y </dev/null`).
   _scr_tokens
   GATEWAY="$(resolve_gateway)"; EMAIL=""; MODEL="${BYTEASK_MODEL:-auto}"; AUTOCLICK=0; REF=""; EMAIL_HINT=0
+  [ "${BYTEASK_DEV_AUTOCLICK:-0}" = 1 ] && AUTOCLICK=1
   while [ $# -gt 0 ]; do case "$1" in
     --gateway) GATEWAY="$2"; shift 2;;
     --email) EMAIL="$2"; shift 2;;
@@ -2894,9 +2895,17 @@ do_login() {
   # The one actionable step in the whole wait — earns the strongest emphasis,
   # not the weakest.
   printf '  %b-> Check %s for a sign-in link and click it.%b\n' "${_C_A}${_C_B}" "$EMAIL" "$_C_R"
-  [ -n "$link" ] && echo "  -> (dev) link: $link"
-  # Dev mode (no email configured): the gateway returns the link, so complete sign-in automatically.
-  [ -n "$link" ] && curl -fsS "$link" >/dev/null 2>&1 && echo "  -> sign-in confirmed"
+  if [ -n "$link" ]; then
+    echo "  -> (dev) link: $link"
+    # Only auto-follow dev_magic_link when explicitly opted in (--auto-click or
+    # BYTEASK_DEV_AUTOCLICK=1) and the link stays on the configured gateway origin.
+    if [ "$AUTOCLICK" = 1 ]; then
+      case "$link" in
+        "$GATEWAY"/*) curl -fsS "$link" >/dev/null 2>&1 && echo "  -> sign-in confirmed" ;;
+        *) echo "  -> skipped auto-click (link host differs from gateway)" >&2 ;;
+      esac
+    fi
+  fi
   printf '  %b-> Waiting for confirmation (up to 10 minutes) ...%b\n' "$_C_D" "$_C_R"
   token=""; plan_notice=""; i=0
   while [ "$i" -lt 600 ]; do

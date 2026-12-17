@@ -2178,9 +2178,10 @@ function Get-SigninLine([string]$gateway, [string]$token, [string]$email) {
 # $EmailIsHint: the address came from the engine's in-TUI sign-in form rather than an
 # explicit --email. It is still re-promptable, so a refused address (the .ac.in policy)
 # asks for a different one instead of exiting the way an explicit --email must.
-function Invoke-Login([string]$Email, [string]$Ref, [bool]$EmailIsHint = $false) {
+function Invoke-Login([string]$Email, [string]$Ref, [bool]$EmailIsHint = $false, [bool]$AutoClick = $false) {
   $gateway = (Resolve-Gateway).TrimEnd('/')
   $model = if ($env:BYTEASK_MODEL) { $env:BYTEASK_MODEL } else { 'auto' }
+  if ($env:BYTEASK_DEV_AUTOCLICK -eq '1') { $AutoClick = $true }
   if (-not $Ref) { $Ref = $env:BYTEASK_REF }
   $refFile = Join-Path $BYTEASK_HOME 'referral'
   if (-not $Ref -and (Test-Path $refFile)) { $Ref = (Get-Content -Raw $refFile).Trim() }
@@ -2227,7 +2228,15 @@ function Invoke-Login([string]$Email, [string]$Ref, [bool]$EmailIsHint = $false)
   Write-Host "  -> Check $Email for a sign-in link and click it."
   if ($link) {
     Write-Host "  -> (dev) link: $link"
-    try { Invoke-RestMethod -Uri $link -TimeoutSec 5 -ErrorAction Stop | Out-Null; Write-Host "  -> sign-in confirmed" } catch { }
+    # Only auto-follow dev_magic_link when explicitly opted in (--auto-click or
+    # BYTEASK_DEV_AUTOCLICK=1) and the link stays on the configured gateway origin.
+    if ($AutoClick) {
+      if ($link.StartsWith("$gateway/", [System.StringComparison]::OrdinalIgnoreCase)) {
+        try { Invoke-RestMethod -Uri $link -TimeoutSec 5 -ErrorAction Stop | Out-Null; Write-Host "  -> sign-in confirmed" } catch { }
+      } else {
+        Write-Err "  -> skipped auto-click (link host differs from gateway)"
+      }
+    }
   }
   Write-Host "  -> Waiting for confirmation (up to 10 minutes) ..."
   $token = ''
@@ -2407,17 +2416,18 @@ switch -Regex ($cmd) {
     if (($rest -contains '--with-api-key') -or ($rest -contains '--api-key')) {
       & $ENGINE login @rest; exit $LASTEXITCODE
     }
-    $email = ''; $ref = ''
+    $email = ''; $ref = ''; $autoClick = ($env:BYTEASK_DEV_AUTOCLICK -eq '1')
     for ($i = 0; $i -lt $rest.Count; $i++) {
       switch -Regex ($rest[$i]) {
-        '^--email$'   { $email = $rest[++$i] }
-        '^--gateway$' { $env:BYTEASK_GATEWAY = $rest[++$i] }
-        '^--model$'   { $env:BYTEASK_MODEL = $rest[++$i] }
-        '^--ref=(.*)$' { $ref = $Matches[1] }
+        '^--email$'      { $email = $rest[++$i] }
+        '^--gateway$'    { $env:BYTEASK_GATEWAY = $rest[++$i] }
+        '^--model$'      { $env:BYTEASK_MODEL = $rest[++$i] }
+        '^--ref=(.*)$'   { $ref = $Matches[1] }
+        '^--auto-click$' { $autoClick = $true }
       }
     }
     # `byteask login --email X` -> email flow + source menu; bare `byteask login` -> account menu.
-    if ($rest.Count -gt 0) { Invoke-Login $email $ref; Show-SourceMenu } else { Invoke-Account }
+    if ($rest.Count -gt 0) { Invoke-Login $email $ref $false $autoClick; Show-SourceMenu } else { Invoke-Account }
     exit 0
   }
   '^logout$' { exit (Invoke-Logout) }
